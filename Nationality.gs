@@ -1,0 +1,2 @@
+function seedNationalities(){const s=sheet_("NATIONALITIES");if(s.getLastRow()>1)return;["Malaysia","Singapore","China","Indonesia","Thailand","India","Japan","Korea","Australia","United Kingdom","United States","Vietnam","Philippines","Taiwan","Hong Kong","Brunei","Cambodia","Myanmar","Laos","Others"].forEach((v,i)=>s.appendRow([v,i===19?99:i+1]));}
+function getNationalities(){return readRows_("NATIONALITIES").sort((a,b)=>Number(a.SORT_ORDER||999)-Number(b.SORT_ORDER||999)).map(r=>r.NATIONALITY).filter(Boolean);}

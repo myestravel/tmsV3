@@ -1,0 +1,26 @@
+<style>
+*{box-sizing:border-box;font-family:Arial,sans-serif}
+body{margin:0;background:#f5f7fb;color:#222}
+.app{display:flex;min-height:100vh}
+.sidebar{width:250px;background:#0d47a1;color:white;padding:20px;position:fixed;height:100vh;overflow:auto}
+.sidebar h2{margin-top:0}
+.sidebar button{width:100%;padding:12px;margin:6px 0;border:0;border-radius:8px;background:#1565c0;color:white;text-align:left;cursor:pointer}
+.main{margin-left:250px;padding:22px;width:calc(100% - 250px)}
+.page,.card{background:white;border-radius:12px;padding:18px;margin-bottom:16px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.hidden{display:none!important}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+label{font-weight:700;font-size:13px}
+input,select,textarea{width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;margin:6px 0 12px}
+textarea{min-height:110px}
+button{border:0;border-radius:8px;padding:10px 14px;cursor:pointer}
+.primary{background:#0d47a1;color:white}.danger{background:#c62828;color:white}.success{background:#2e7d32;color:white}
+table{width:100%;border-collapse:collapse}th{background:#0d47a1;color:white}th,td{padding:10px;border-bottom:1px solid #eee;text-align:left}
+.suggestions{background:white;border:1px solid #ddd;border-radius:8px;max-height:220px;overflow:auto;position:relative;z-index:5}
+.suggestion-item{padding:10px;border-bottom:1px solid #eee;cursor:pointer}.suggestion-item:hover{background:#eef4ff}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:20}
+.modal-box{background:white;border-radius:12px;padding:18px;max-width:900px;width:95%;max-height:90vh;overflow:auto}
+.toast{position:fixed;right:20px;bottom:20px;background:#222;color:white;padding:12px 18px;border-radius:8px;display:none;z-index:30;white-space:pre-line}
+.map-box{height:360px;border-radius:10px;margin:10px 0}
+.confirmed{border:2px solid #2e7d32!important}
+@media(max-width:800px){.sidebar{position:relative;width:100%;height:auto}.main{margin-left:0;width:100%;padding:10px}.app{display:block}}
+</style>

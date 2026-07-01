@@ -1,0 +1,51 @@
+<div class="card">
+  <h2>New Booking V3</h2>
+  <div class="grid">
+    <div><label>Booking Type</label><select id="bookingType" onchange="bookingTypeChanged()"><option>Point to Point Transfer</option><option>Return Transfer</option><option>Cross Border</option><option>Vehicle Charter</option></select></div>
+    <div><label>Status</label><input value="Pending" readonly></div>
+    <div><label>Booking Reference</label><input id="bookingReference"></div>
+    <div><label>Sales Person</label><input id="salesPerson"></div>
+  </div>
+</div>
+<div class="card">
+  <h3>Agent</h3>
+  <div class="grid">
+    <div><label>Agent Search</label><input id="agentName" oninput="searchPartyInput('agent',this)" placeholder="Type agent name"><input id="agentId" type="hidden"><div id="agentSuggestions" class="suggestions"></div></div>
+    <div><label>PIC</label><input id="agentPic" readonly></div><div><label>Phone</label><input id="agentPhone" readonly></div><div><label>Email</label><input id="agentEmail" readonly></div><div><label>Address</label><input id="agentAddress" readonly></div>
+  </div>
+</div>
+<div id="supplierSection" class="card hidden">
+  <h3>Supplier</h3>
+  <div class="grid">
+    <div><label>Supplier Search</label><input id="supplierName" oninput="searchPartyInput('supplier',this)" placeholder="Type supplier name"><input id="supplierId" type="hidden"><div id="supplierSuggestions" class="suggestions"></div></div>
+    <div><label>PIC</label><input id="supplierPic" readonly></div><div><label>Phone</label><input id="supplierPhone" readonly></div><div><label>Email</label><input id="supplierEmail" readonly></div><div><label>Address</label><input id="supplierAddress" readonly></div>
+  </div>
+</div>
+<div class="card"><h3>Booking Information</h3><textarea id="bookingInformation" placeholder="Paste full booking information"></textarea></div>
+<div class="card">
+  <h3>Trip Details</h3>
+  <div class="grid">
+    <div><label>Departure Date</label><input id="departureDate" type="date" onchange="calculateGuideDuration()"></div>
+    <div><label>Departure Time</label><input id="departureTime" type="time" onchange="calculateGuideDuration()"></div>
+  </div>
+  <div id="returnSection" class="grid hidden">
+    <div><label>Return Date</label><input id="returnDate" type="date" onchange="calculateGuideDuration()"></div>
+    <div><label>Return Time</label><input id="returnTime" type="time" onchange="calculateGuideDuration()"></div>
+  </div>
+  <div id="tourGuideSection" class="grid hidden">
+    <div><label>Need Tour Guide</label><select id="needGuide" onchange="tourGuideChanged()"><option>No</option><option>Yes</option></select></div>
+    <div id="guideDurationBox" class="hidden"><label>Guide Duration</label><input id="charterDuration" readonly></div>
+    <div id="guideLanguageBox" class="hidden"><label>Guide Language</label><select id="guideLanguage"><option>English</option><option>Mandarin</option><option>Malay</option><option>Cantonese</option></select></div>
+  </div>
+</div>
+<div class="card"><h3>Pickup Point</h3><div id="pickupList"></div><button class="primary" onclick="addPickup()">+ Pickup</button></div>
+<div class="card"><h3>Drop-off Point</h3><div id="dropoffList"></div><button class="primary" onclick="addDropoff()">+ Drop-off</button></div>
+<div class="card">
+  <h3>Passenger</h3>
+  <div class="grid"><div><label>No. of Pax</label><select id="noOfPax"></select></div><div><label>No. of Luggage</label><select id="noOfLuggage"></select></div></div>
+  <div id="passengerList"></div><button class="primary" onclick="addPassenger()">+ Add Passenger</button>
+</div>
+<div class="card"><h3>Vehicle</h3><div class="grid"><div><label>Vehicle Type</label><select id="vehicleType"></select></div><div><label>Vehicle Qty</label><select id="vehicleQty"></select></div></div></div>
+<div class="card"><h3>Special Request</h3><label><input type="checkbox" id="wheelchair"> Wheelchair</label><br><label><input type="checkbox" id="babyCarSeat"> Baby Car Seat</label><br><label><input type="checkbox" id="boosterSeat"> Booster Seat</label><br><label><input type="checkbox" id="mineralWater"> Mineral Water</label><br><label>Others Remark</label><textarea id="otherRemark"></textarea></div>
+<div class="card"><h3>Booking Detail / Remark</h3><textarea id="bookingDetail"></textarea></div>
+<button class="primary" onclick="reviewBooking()">Complete Booking</button>

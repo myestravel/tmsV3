@@ -1,0 +1,114 @@
+<script>
+let MASTER = {};
+let activeMapRow = null;
+let activeMap = null;
+let activeMarker = null;
+
+function showPage(id){document.querySelectorAll('.page').forEach(p=>p.classList.add('hidden'));document.getElementById(id)?.classList.remove('hidden');if(id==='dashboard')loadDashboard();if(id==='bookinglist')loadBookingList();}
+function getValue(id){return document.getElementById(id)?.value || "";}
+function setValue(id,v){const e=document.getElementById(id);if(e)e.value=v||"";}
+function toggleSection(id,show){document.getElementById(id)?.classList.toggle('hidden',!show);}
+function showToast(m){const t=document.getElementById('toast');t.innerText=m||"";t.style.display='block';setTimeout(()=>t.style.display='none',3500);}
+function openModal(html){document.getElementById('modalContent').innerHTML=html;document.getElementById('modal').classList.remove('hidden');}
+function closeModal(){document.getElementById('modal').classList.add('hidden');}
+
+function initApp(){
+  google.script.run.withSuccessHandler(m=>{
+    MASTER=m||{};
+    fillSelect('vehicleType', MASTER.vehicleTypes||[]);
+    fillSelect('paymentMethod', MASTER.paymentMethods||[]);
+  }).getMasterLists();
+  for(let i=1;i<=50;i++) addOpt('noOfPax',i);
+  for(let i=0;i<=30;i++) addOpt('noOfLuggage',i);
+  for(let i=1;i<=10;i++) addOpt('vehicleQty',i);
+  addPickup();addDropoff();addPassenger();bookingTypeChanged();showPage('dashboard');
+}
+function addOpt(id,v){const s=document.getElementById(id); if(s)s.add(new Option(v,v));}
+function fillSelect(id,arr){const s=document.getElementById(id); if(!s)return; s.innerHTML=''; arr.forEach(v=>s.add(new Option(v,v)));}
+
+function bookingTypeChanged(){
+  const type=getValue('bookingType');
+  toggleSection('supplierSection', type==='Cross Border');
+  toggleSection('returnSection', type==='Return Transfer'||type==='Vehicle Charter');
+  toggleSection('tourGuideSection', type==='Vehicle Charter');
+  if(type!=='Vehicle Charter'){setValue('needGuide','No');toggleSection('guideDurationBox',false);toggleSection('guideLanguageBox',false);setValue('charterDuration','');}
+  else tourGuideChanged();
+}
+function tourGuideChanged(){const show=getValue('bookingType')==='Vehicle Charter'&&getValue('needGuide')==='Yes';toggleSection('guideDurationBox',show);toggleSection('guideLanguageBox',show);calculateGuideDuration();}
+function calculateGuideDuration(){if(getValue('bookingType')!=='Vehicle Charter'||getValue('needGuide')!=='Yes'){setValue('charterDuration','');return;}const sd=getValue('departureDate'),st=getValue('departureTime'),ed=getValue('returnDate'),et=getValue('returnTime');if(!sd||!st||!ed||!et){setValue('charterDuration','');return;}const s=new Date(sd+'T'+st),e=new Date(ed+'T'+et);if(e<=s){setValue('charterDuration','Invalid');return;}const h=(e-s)/3600000,d=Math.ceil(h/24);setValue('charterDuration',d+' Day(s) / '+h.toFixed(1)+' Hour(s)');}
+
+function searchPartyInput(type,input){
+  const q=input.value.trim(), box=document.getElementById(type+'Suggestions');
+  if(q.length<2){box.innerHTML='';return;}
+  google.script.run.withSuccessHandler(list=>{
+    box.innerHTML='';
+    list.forEach(p=>{
+      const div=document.createElement('div');div.className='suggestion-item';div.innerText=p.companyName + (p.phone?' - '+p.phone:'');
+      div.onclick=()=>selectParty(type,p);
+      box.appendChild(div);
+    });
+  }).searchMasterData(type,q);
+}
+function selectParty(type,p){
+  setValue(type+'Id',p.partyId||'');setValue(type+'Name',p.companyName||'');setValue(type+'Pic',p.pic||'');setValue(type+'Phone',p.phone||'');setValue(type+'Email',p.email||'');setValue(type+'Address',p.address||'');
+  document.getElementById(type+'Suggestions').innerHTML='';
+}
+
+function addPickup(){addLocation('pickupList','Pickup');}
+function addDropoff(){addLocation('dropoffList','Drop-off');}
+function addLocation(containerId,type){
+ const c=document.getElementById(containerId),i=c.children.length+1;const d=document.createElement('div');d.className='card location-row';
+ d.innerHTML=`<label>${type} Point ${i}</label><input class="location-address" placeholder="Search address..." oninput="searchAddress(this)"><input class="location-full" type="hidden"><input class="location-lat" type="hidden"><input class="location-lon" type="hidden"><input class="location-placeid" type="hidden"><input class="location-confirmed" type="hidden"><div class="suggestions"></div><button class="primary" onclick="openMapConfirm(this)">Confirm Map</button> <button class="danger" onclick="removeRow(this)">Delete</button>`;
+ c.appendChild(d);
+}
+function removeRow(btn){btn.closest('.card')?.remove();}
+let ADDR_TIMER=null;
+function searchAddress(input){
+ clearTimeout(ADDR_TIMER);const q=input.value.trim(),row=input.closest('.location-row'),box=row.querySelector('.suggestions');
+ row.querySelector('.location-confirmed').value='';row.classList.remove('confirmed');
+ if(q.length<3){box.innerHTML='';return;}
+ ADDR_TIMER=setTimeout(()=>google.script.run.withSuccessHandler(results=>{
+  box.innerHTML='';
+  results.forEach(place=>{
+    const it=document.createElement('div');it.className='suggestion-item';it.innerText=place.displayName;
+    it.onclick=()=>{input.value=place.displayName;row.querySelector('.location-full').value=place.displayName;row.querySelector('.location-lat').value=place.lat;row.querySelector('.location-lon').value=place.lon;row.querySelector('.location-placeid').value=place.placeId||'';box.innerHTML='';};
+    box.appendChild(it);
+  });
+ }).searchPlace(q),400);
+}
+function openMapConfirm(btn){
+ const row=btn.closest('.location-row');activeMapRow=row;
+ const lat=Number(row.querySelector('.location-lat').value||2.1896), lon=Number(row.querySelector('.location-lon').value||102.2501);
+ openModal(`<h3>Confirm Location on Map</h3><p>Click exact location if needed, then Confirm.</p><div id="map" class="map-box"></div><button class="primary" onclick="confirmMapLocation()">Confirm This Location</button> <button onclick="closeModal()">Cancel</button>`);
+ setTimeout(()=>{activeMap=L.map('map').setView([lat,lon],15);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(activeMap);activeMarker=L.marker([lat,lon],{draggable:true}).addTo(activeMap);activeMap.on('click',e=>activeMarker.setLatLng(e.latlng));},100);
+}
+function confirmMapLocation(){
+ if(!activeMapRow||!activeMarker)return;const ll=activeMarker.getLatLng();
+ activeMapRow.querySelector('.location-lat').value=ll.lat.toFixed(6);activeMapRow.querySelector('.location-lon').value=ll.lng.toFixed(6);activeMapRow.querySelector('.location-confirmed').value='Yes';activeMapRow.classList.add('confirmed');closeModal();showToast('Map location confirmed');
+}
+
+function addPassenger(){
+ const c=document.getElementById('passengerList'),i=c.children.length+1;const d=document.createElement('div');d.className='card passenger-row';
+ const opts=(MASTER.nationalities||['Malaysia','Singapore','China','Indonesia','Thailand','India','Japan','Korea','Australia','United Kingdom','United States','Others']).map(x=>`<option>${x}</option>`).join('');
+ d.innerHTML=`<h4>Passenger ${i}</h4><div class="grid"><div><label>Name</label><input class="passenger-name"></div><div><label>Contact</label><input class="passenger-contact" onblur="formatPhoneInput(this)"></div><div><label>Nationality</label><select class="passenger-nationality">${opts}</select></div></div><button class="danger" onclick="removeRow(this)">Delete</button>`;
+ c.appendChild(d);
+}
+function formatPhoneInput(input){let p=input.value.replace(/[^\d+]/g,'');if(p.startsWith('0060'))p='+60'+p.slice(4);else if(p.startsWith('0065'))p='+65'+p.slice(4);else if(p.startsWith('60'))p='+'+p;else if(p.startsWith('65'))p='+'+p;else if(p.startsWith('0'))p='+60'+p.slice(1);else if(/^\d{8}$/.test(p))p='+65'+p;input.value=p;}
+
+function collectBookingForm(){
+ return {bookingType:getValue('bookingType'),agentId:getValue('agentId'),agentName:getValue('agentName'),supplierId:getValue('supplierId'),supplierName:getValue('supplierName'),bookingReference:getValue('bookingReference'),salesPerson:getValue('salesPerson'),departureDate:getValue('departureDate'),departureTime:getValue('departureTime'),returnDate:getValue('returnDate'),returnTime:getValue('returnTime'),noOfPax:getValue('noOfPax'),noOfLuggage:getValue('noOfLuggage'),vehicleType:getValue('vehicleType'),vehicleQty:getValue('vehicleQty'),needGuide:getValue('needGuide'),guideLanguage:getValue('guideLanguage'),guideDuration:getValue('charterDuration'),charterDuration:getValue('charterDuration'),bookingInformation:getValue('bookingInformation'),bookingDetail:getValue('bookingDetail'),pickups:collectLocations('pickupList'),dropoffs:collectLocations('dropoffList'),passengers:collectPassengers(),specialRequest:{wheelchair:document.getElementById('wheelchair')?.checked||false,babyCarSeat:document.getElementById('babyCarSeat')?.checked||false,boosterSeat:document.getElementById('boosterSeat')?.checked||false,mineralWater:document.getElementById('mineralWater')?.checked||false,others:getValue('otherRemark')}};
+}
+function collectLocations(id){return Array.from(document.getElementById(id).querySelectorAll('.location-row')).map(r=>({displayName:r.querySelector('.location-full').value,lat:r.querySelector('.location-lat').value,lon:r.querySelector('.location-lon').value,placeId:r.querySelector('.location-placeid').value,mapConfirmed:r.querySelector('.location-confirmed').value==='Yes'})).filter(x=>x.displayName);}
+function collectPassengers(){return Array.from(document.querySelectorAll('.passenger-row')).map(r=>({name:r.querySelector('.passenger-name').value,contact:r.querySelector('.passenger-contact').value,nationality:r.querySelector('.passenger-nationality').value})).filter(p=>p.name||p.contact||p.nationality);}
+function reviewBooking(){const b=collectBookingForm();window.PENDING_BOOKING=b;openModal(`<h2>Review Booking</h2><p><b>${b.bookingType}</b></p><p>Agent: ${b.agentName}</p><p>Supplier: ${b.supplierName||'-'}</p><p>Departure: ${b.departureDate} ${b.departureTime}</p><p>Return: ${b.returnDate||'-'} ${b.returnTime||''}</p><p>Pax: ${b.noOfPax}</p><hr><button class="primary" onclick="confirmBooking()">Confirm Booking</button> <button onclick="closeModal()">Back</button>`);}
+function confirmBooking(){google.script.run.withSuccessHandler(res=>{closeModal();showToast('Booking Created: '+res.bookingNo);showPage('bookinglist');loadBookingList();}).withFailureHandler(e=>showToast(e.message)).createBooking(window.PENDING_BOOKING);}
+
+function loadDashboard(){google.script.run.withSuccessHandler(d=>{document.getElementById('dashboardContent').innerHTML=`<div class="grid"><div class="card"><h3>${d.totalBookings||0}</h3><p>Total</p></div><div class="card"><h3>${d.todayBookings||0}</h3><p>Today</p></div><div class="card"><h3>${d.pending||0}</h3><p>Pending</p></div><div class="card"><h3>${d.driverAssigned||0}</h3><p>Driver Assigned</p></div><div class="card"><h3>${d.outstanding||0}</h3><p>Outstanding</p></div></div>`;}).getDashboardData();}
+function loadBookingList(){google.script.run.withSuccessHandler(list=>{const b=document.getElementById('bookingListBody');b.innerHTML='';list.forEach(x=>b.insertAdjacentHTML('beforeend',`<tr><td>${x.bookingNo}</td><td>${x.status}</td><td>${x.bookingType}</td><td>${x.agentName||''}</td><td>${x.departureDate||''}</td><td>${x.noOfPax||''}</td><td><button onclick="openDriverPage('${x.bookingNo}')">Driver</button><button onclick="openPaymentPage('${x.bookingNo}')">Payment</button></td></tr>`));}).getBookings({keyword:getValue('bookingKeyword')});}
+function openDriverPage(no){showPage('driver');setValue('driverBookingNo',no);}
+function openPaymentPage(no){showPage('payment');setValue('paymentBookingNo',no);}
+function saveDriver(){google.script.run.withSuccessHandler(()=>showToast('Driver assigned')).withFailureHandler(e=>showToast(e.message)).assignDriver({bookingNo:getValue('driverBookingNo'),driverName:getValue('driverName'),driverPhone:getValue('driverPhone'),plateNumber:getValue('plateNumber')});}
+function savePaymentForm(){google.script.run.withSuccessHandler(r=>showToast('Payment saved: '+r.paymentStatus)).withFailureHandler(e=>showToast(e.message)).savePayment({bookingNo:getValue('paymentBookingNo'),customerPrice:getValue('customerPrice'),paidAmount:getValue('paidAmount'),paymentMethod:getValue('paymentMethod'),remark:getValue('paymentRemark')});}
+function loadMasterCounts(){document.getElementById('masterCounts').innerHTML='Master Data ready.';}
+document.addEventListener('DOMContentLoaded',initApp);
+</script>

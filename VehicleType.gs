@@ -1,0 +1,2 @@
+function seedVehicleTypes(){const s=sheet_("VEHICLE_TYPES");if(s.getLastRow()>1)return;[["Sedan","3","2",""],["MPV","5","4",""],["Toyota Innova","5","4",""],["Toyota Alphard","5","4",""],["Hyundai Starex","10","8",""],["Toyota Hiace","10","10",""],["10 Seater Van","10","10",""],["18 Seater Van","18","18",""],["29 Seater Coach","29","25",""],["44 Seater Coach","44","35",""],["Bus","","",""]].forEach(r=>s.appendRow(r));}
+function getVehicleTypes(){return readRows_("VEHICLE_TYPES").map(r=>r.VEHICLE_TYPE).filter(Boolean);}

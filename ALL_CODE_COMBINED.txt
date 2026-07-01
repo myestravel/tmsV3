@@ -1,0 +1,474 @@
+
+
+================================================================================
+Booking.gs
+================================================================================
+function generateBookingNo(){const lock=LockService.getScriptLock();lock.waitLock(10000);try{const s=sheet_("SETTINGS");const v=s.getDataRange().getValues();let row=-1,cur=0;for(let i=1;i<v.length;i++){if(v[i][0]==="BOOKING_RUNNING_NO"){row=i+1;cur=Number(v[i][1]||0);break;}}const next=cur+1;if(row>0){s.getRange(row,2).setValue(next);s.getRange(row,4).setValue(now_());}else s.appendRow(["BOOKING_RUNNING_NO",next,"Booking running number",now_()]);return APP_CONFIG.BOOKING_PREFIX+"-"+Utilities.formatDate(new Date(),APP_CONFIG.TIMEZONE,"yyyyMMdd")+"-"+String(next).padStart(4,"0");}finally{lock.releaseLock();}}
+function createBooking(data){const errors=validateBooking_(data);if(errors.length)throw new Error(errors.join("\n"));const bookingNo=generateBookingNo();const user=Session.getActiveUser().getEmail()||"";const eventId=createBookingCalendarEventSafe_(bookingNo,data);appendRowObj_("BOOKINGS",{BOOKING_NO:bookingNo,STATUS:"Pending",BOOKING_TYPE:data.bookingType||"",BOOKING_DATE:today_(),AGENT_ID:data.agentId||"",AGENT_NAME:data.agentName||"",SUPPLIER_ID:data.supplierId||"",SUPPLIER_NAME:data.supplierName||"",BOOKING_REFERENCE:data.bookingReference||"",SALES_PERSON:data.salesPerson||"",DEPARTURE_DATE:data.departureDate||"",DEPARTURE_TIME:data.departureTime||"",RETURN_DATE:data.returnDate||"",RETURN_TIME:data.returnTime||"",NO_OF_PAX:data.noOfPax||"",NO_OF_LUGGAGE:data.noOfLuggage||"",VEHICLE_TYPE:data.vehicleType||"",VEHICLE_QTY:data.vehicleQty||"",NEED_GUIDE:data.needGuide||"No",GUIDE_LANGUAGE:data.needGuide==="Yes"?(data.guideLanguage||""):"",GUIDE_DURATION:data.needGuide==="Yes"?(data.guideDuration||""):"",BOOKING_INFORMATION:data.bookingInformation||"",BOOKING_DETAIL:data.bookingDetail||"",ASSIGNED_DRIVER_ID:"",ASSIGNED_DRIVER_NAME:"",ASSIGNED_VEHICLE_PLATE:"",PAYMENT_STATUS:"Unpaid",CALENDAR_EVENT_ID:eventId||"",CANCEL_REASON:"",CREATED_BY:user,CREATED_TIME:now_(),UPDATED_BY:user,UPDATED_TIME:now_()},["BOOKING_NO","STATUS","BOOKING_TYPE","BOOKING_DATE","AGENT_ID","AGENT_NAME","SUPPLIER_ID","SUPPLIER_NAME","BOOKING_REFERENCE","SALES_PERSON","DEPARTURE_DATE","DEPARTURE_TIME","RETURN_DATE","RETURN_TIME","NO_OF_PAX","NO_OF_LUGGAGE","VEHICLE_TYPE","VEHICLE_QTY","NEED_GUIDE","GUIDE_LANGUAGE","GUIDE_DURATION","BOOKING_INFORMATION","BOOKING_DETAIL","ASSIGNED_DRIVER_ID","ASSIGNED_DRIVER_NAME","ASSIGNED_VEHICLE_PLATE","PAYMENT_STATUS","CALENDAR_EVENT_ID","CANCEL_REASON","CREATED_BY","CREATED_TIME","UPDATED_BY","UPDATED_TIME"]);saveBookingPassengers_(bookingNo,data.passengers||[]);saveBookingLocations_(bookingNo,data.pickups||[],"Pickup");saveBookingLocations_(bookingNo,data.dropoffs||[],"Drop-off");createInitialPayment_(bookingNo);addActivity(bookingNo,"Create Booking","Booking created");return{success:true,bookingNo};}
+function saveBookingPassengers_(bookingNo,ps){ps.forEach((p,i)=>appendRowObj_("BOOKING_PASSENGERS",{PASSENGER_ID:uuid_(),BOOKING_NO:bookingNo,SEQUENCE:i+1,PASSENGER_NAME:p.name||"",CONTACT:normalizePhone_(p.contact||""),NATIONALITY:p.nationality||"",REMARK:p.remark||"",CREATED_TIME:now_(),UPDATED_TIME:now_()},["PASSENGER_ID","BOOKING_NO","SEQUENCE","PASSENGER_NAME","CONTACT","NATIONALITY","REMARK","CREATED_TIME","UPDATED_TIME"]));}
+function saveBookingLocations_(bookingNo,locs,type){locs.forEach((l,i)=>appendRowObj_("BOOKING_LOCATIONS",{LOCATION_ID:uuid_(),BOOKING_NO:bookingNo,SEQUENCE:i+1,LOCATION_TYPE:type,FULL_ADDRESS:l.displayName||"",LATITUDE:l.lat||"",LONGITUDE:l.lon||"",PLACE_ID:l.placeId||"",MAP_CONFIRMED:l.mapConfirmed?"Yes":"No",REMARK:l.remark||"",CREATED_TIME:now_(),UPDATED_TIME:now_()},["LOCATION_ID","BOOKING_NO","SEQUENCE","LOCATION_TYPE","FULL_ADDRESS","LATITUDE","LONGITUDE","PLACE_ID","MAP_CONFIRMED","REMARK","CREATED_TIME","UPDATED_TIME"]));}
+function updateBookingStatus_(bookingNo,status){updateByKey_("BOOKINGS","BOOKING_NO",bookingNo,{STATUS:status,UPDATED_BY:Session.getActiveUser().getEmail()||"",UPDATED_TIME:now_()});addActivity(bookingNo,"Status Updated",status);}
+function cancelBooking(bookingNo,reason){updateByKey_("BOOKINGS","BOOKING_NO",bookingNo,{STATUS:"Cancelled",CANCEL_REASON:reason||"",UPDATED_BY:Session.getActiveUser().getEmail()||"",UPDATED_TIME:now_()});cancelBookingCalendarEventSafe_(bookingNo);addActivity(bookingNo,"Cancel Booking",reason||"Booking cancelled");return{success:true,bookingNo};}
+function getBookings(filter){filter=filter||{};const bs=readRows_("BOOKINGS"),ps=readRows_("BOOKING_PASSENGERS"),ls=readRows_("BOOKING_LOCATIONS"),pay=readRows_("PAYMENTS");let result=bs.map(r=>mapBookingRow_(r,ps,ls,pay));if(filter.keyword){const q=String(filter.keyword).toLowerCase();result=result.filter(x=>JSON.stringify(x).toLowerCase().indexOf(q)>=0);}if(filter.status)result=result.filter(x=>x.status===filter.status);return result.sort((a,b)=>String(b.createdTime).localeCompare(String(a.createdTime)));}
+function getBooking(no){const b=getBookings({}).find(x=>String(x.bookingNo)===String(no));if(!b)throw new Error("Booking not found: "+no);return b;}
+function mapBookingRow_(r,ps,ls,pay){const no=r.BOOKING_NO;return{bookingNo:no,status:r.STATUS,bookingType:r.BOOKING_TYPE,bookingDate:r.BOOKING_DATE,agentId:r.AGENT_ID,agentName:r.AGENT_NAME,supplierId:r.SUPPLIER_ID,supplierName:r.SUPPLIER_NAME,departureDate:r.DEPARTURE_DATE,departureTime:r.DEPARTURE_TIME,returnDate:r.RETURN_DATE,returnTime:r.RETURN_TIME,noOfPax:r.NO_OF_PAX,noOfLuggage:r.NO_OF_LUGGAGE,vehicleType:r.VEHICLE_TYPE,vehicleQty:r.VEHICLE_QTY,needGuide:r.NEED_GUIDE,guideLanguage:r.GUIDE_LANGUAGE,guideDuration:r.GUIDE_DURATION,bookingInformation:r.BOOKING_INFORMATION,bookingDetail:r.BOOKING_DETAIL,assignedDriverId:r.ASSIGNED_DRIVER_ID,assignedDriverName:r.ASSIGNED_DRIVER_NAME,assignedVehiclePlate:r.ASSIGNED_VEHICLE_PLATE,paymentStatus:r.PAYMENT_STATUS,calendarEventId:r.CALENDAR_EVENT_ID,pickups:ls.filter(l=>l.BOOKING_NO===no&&l.LOCATION_TYPE==="Pickup").map(l=>({displayName:l.FULL_ADDRESS,lat:l.LATITUDE,lon:l.LONGITUDE,placeId:l.PLACE_ID,mapConfirmed:l.MAP_CONFIRMED==="Yes"})),dropoffs:ls.filter(l=>l.BOOKING_NO===no&&l.LOCATION_TYPE==="Drop-off").map(l=>({displayName:l.FULL_ADDRESS,lat:l.LATITUDE,lon:l.LONGITUDE,placeId:l.PLACE_ID,mapConfirmed:l.MAP_CONFIRMED==="Yes"})),passengers:ps.filter(p=>p.BOOKING_NO===no).map(p=>({name:p.PASSENGER_NAME,contact:p.CONTACT,nationality:p.NATIONALITY,remark:p.REMARK})),payment:pay.find(p=>p.BOOKING_NO===no)||{},createdBy:r.CREATED_BY,createdTime:r.CREATED_TIME,updatedBy:r.UPDATED_BY,updatedTime:r.UPDATED_TIME};}
+
+
+================================================================================
+BookingValidation.gs
+================================================================================
+function validateBooking_(d){const e=[];if(!d){e.push("Booking data is empty.");return e;} if(!d.bookingType)e.push("Booking Type is required."); if(!d.agentName)e.push("Agent is required."); if(d.bookingType==="Cross Border"&&!d.supplierName)e.push("Supplier is required for Cross Border."); if(!d.departureDate)e.push("Departure Date is required."); if(!d.departureTime)e.push("Departure Time is required."); if((d.bookingType==="Return Transfer"||d.bookingType==="Vehicle Charter")&&(!d.returnDate||!d.returnTime))e.push("Return Date and Time are required."); if(d.bookingType==="Vehicle Charter"&&d.needGuide==="Yes"){ if(!d.guideLanguage)e.push("Guide Language is required."); if(!d.guideDuration)e.push("Guide Duration is required."); if(d.guideDuration==="Invalid")e.push("Guide Duration is invalid."); } if(!d.pickups||!d.pickups.length)e.push("At least one Pickup Point is required."); else d.pickups.forEach((l,i)=>validateLocation_(l,"Pickup Point "+(i+1),e)); if(!d.dropoffs||!d.dropoffs.length)e.push("At least one Drop-off Point is required."); else d.dropoffs.forEach((l,i)=>validateLocation_(l,"Drop-off Point "+(i+1),e)); const pax=Number(d.noOfPax||0); if(pax<1||pax>50)e.push("No. of Pax must be between 1 and 50."); const lug=Number(d.noOfLuggage||0); if(lug<0||lug>30)e.push("No. of Luggage must be between 0 and 30."); if(!d.vehicleType)e.push("Vehicle Type is required."); if(!d.vehicleQty)e.push("Vehicle Qty is required."); if(!d.passengers||!d.passengers.length)e.push("At least one passenger is required."); else d.passengers.forEach((p,i)=>{if(!p.name)e.push("Passenger "+(i+1)+" name is required."); if(p.contact&&!isValidPhone_(p.contact))e.push("Passenger "+(i+1)+" contact number is invalid."); if(!p.nationality)e.push("Passenger "+(i+1)+" nationality is required.");}); return e;}
+function validateLocation_(loc,label,errors){if(!loc.displayName)errors.push(label+" address is required."); if(!loc.lat||!loc.lon)errors.push(label+" must be selected from address search result."); if(!loc.mapConfirmed)errors.push(label+" must be confirmed on map.");}
+
+
+================================================================================
+Calendar.gs
+================================================================================
+function createBookingCalendarEventSafe_(bookingNo,data){try{return createBookingCalendarEvent(bookingNo,data);}catch(e){addActivity(bookingNo,"Calendar Error",e.message);return"";}}
+function createBookingCalendarEvent(bookingNo,data){if(!data.departureDate||!data.departureTime)return"";const start=new Date(data.departureDate+"T"+data.departureTime);const end=data.returnDate&&data.returnTime?new Date(data.returnDate+"T"+data.returnTime):new Date(start.getTime()+2*60*60*1000);const title=[bookingNo,data.bookingType||"",data.agentName||""].filter(Boolean).join(" | ");const desc=[APP_CONFIG.COMPANY_NAME,"","Booking No: "+bookingNo,"Type: "+(data.bookingType||""),"Agent: "+(data.agentName||""),"Supplier: "+(data.supplierName||""),"Pax: "+(data.noOfPax||""),"Vehicle: "+(data.vehicleType||"")+" x "+(data.vehicleQty||""),"Booking Information:",data.bookingInformation||"","Emergency: "+APP_CONFIG.EMERGENCY_PERSON+" "+APP_CONFIG.EMERGENCY_CONTACT].join("\n");const loc=data.pickups&&data.pickups.length?data.pickups[0].displayName:"";const event=CalendarApp.getDefaultCalendar().createEvent(title,start,end,{description:desc,location:loc});appendRowObj_("CALENDAR",{CALENDAR_ID:uuid_(),BOOKING_NO:bookingNo,GOOGLE_EVENT_ID:event.getId(),EVENT_TITLE:title,EVENT_START:start,EVENT_END:end,CREATED_TIME:now_(),UPDATED_TIME:now_()},["CALENDAR_ID","BOOKING_NO","GOOGLE_EVENT_ID","EVENT_TITLE","EVENT_START","EVENT_END","CREATED_TIME","UPDATED_TIME"]);return event.getId();}
+function updateBookingCalendarEventSafe_(bookingNo,data){try{cancelBookingCalendarEventSafe_(bookingNo);return createBookingCalendarEvent(bookingNo,data);}catch(e){addActivity(bookingNo,"Calendar Update Error",e.message);return"";}}
+function cancelBookingCalendarEventSafe_(bookingNo){try{const b=getBooking(bookingNo);if(!b.calendarEventId)return"";const e=CalendarApp.getDefaultCalendar().getEventById(b.calendarEventId);if(e)e.deleteEvent();return b.calendarEventId;}catch(err){addActivity(bookingNo,"Calendar Cancel Error",err.message);return"";}}
+
+
+================================================================================
+Code.gs
+================================================================================
+function doGet(e) {
+  return HtmlService.createTemplateFromFile("index").evaluate()
+    .setTitle(APP_CONFIG.APP_NAME)
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+function include(filename) { return HtmlService.createHtmlOutputFromFile(filename).getContent(); }
+function initializeSystem() { setupDatabase(); setupMasterData(); SpreadsheetApp.flush(); return "ESTravel TMS V3.3 Initialized Successfully"; }
+function getDatabaseInfo() { const ss = SpreadsheetApp.getActiveSpreadsheet(); return {spreadsheetId:ss.getId(), spreadsheetName:ss.getName(), url:ss.getUrl()}; }
+function testApp() { return "ESTravel-TMS V3.3 OK"; }
+
+
+================================================================================
+Config.gs
+================================================================================
+const APP_CONFIG = {
+  APP_NAME: "E.S. TRAVEL Transport Management System V3.3",
+  COMPANY_NAME: "E.S. TRAVEL (M) SDN. BHD.",
+  TIMEZONE: "Asia/Kuala_Lumpur",
+  BOOKING_PREFIX: "EST",
+  EMERGENCY_PERSON: "E.S. TRAVEL - CK NAI",
+  EMERGENCY_CONTACT: "+60 12-636 6566",
+  BOOKING_TYPES: ["Point to Point Transfer","Return Transfer","Cross Border","Vehicle Charter"],
+  BOOKING_STATUSES: ["Pending","Confirmed","Driver Assigned","Completed","Cancelled"],
+  PAYMENT_STATUSES: ["Unpaid","Deposit Paid","Partially Paid","Fully Paid","Refunded"],
+  GUIDE_LANGUAGES: ["English","Mandarin","Malay","Cantonese"]
+};
+
+
+================================================================================
+Dashboard.gs
+================================================================================
+function getDashboardData(){const b=getBookings({}),p=getPayments({}),t=today_();return{totalBookings:b.length,todayBookings:b.filter(x=>String(x.departureDate).substring(0,10)===t).length,pending:b.filter(x=>x.status==="Pending").length,confirmed:b.filter(x=>x.status==="Confirmed").length,driverAssigned:b.filter(x=>x.status==="Driver Assigned").length,completed:b.filter(x=>x.status==="Completed").length,cancelled:b.filter(x=>x.status==="Cancelled").length,totalRevenue:p.reduce((s,x)=>s+Number(x.CUSTOMER_PRICE||0),0),outstanding:p.reduce((s,x)=>s+Number(x.OUTSTANDING||0),0),recentBookings:b.slice(0,10)};}
+
+
+================================================================================
+Database.gs
+================================================================================
+function setupDatabase() {
+  createSheetIfMissing_("BOOKINGS", ["BOOKING_NO","STATUS","BOOKING_TYPE","BOOKING_DATE","AGENT_ID","AGENT_NAME","SUPPLIER_ID","SUPPLIER_NAME","BOOKING_REFERENCE","SALES_PERSON","DEPARTURE_DATE","DEPARTURE_TIME","RETURN_DATE","RETURN_TIME","NO_OF_PAX","NO_OF_LUGGAGE","VEHICLE_TYPE","VEHICLE_QTY","NEED_GUIDE","GUIDE_LANGUAGE","GUIDE_DURATION","BOOKING_INFORMATION","BOOKING_DETAIL","ASSIGNED_DRIVER_ID","ASSIGNED_DRIVER_NAME","ASSIGNED_VEHICLE_PLATE","PAYMENT_STATUS","CALENDAR_EVENT_ID","CANCEL_REASON","CREATED_BY","CREATED_TIME","UPDATED_BY","UPDATED_TIME"]);
+  createSheetIfMissing_("BOOKING_PASSENGERS", ["PASSENGER_ID","BOOKING_NO","SEQUENCE","PASSENGER_NAME","CONTACT","NATIONALITY","REMARK","CREATED_TIME","UPDATED_TIME"]);
+  createSheetIfMissing_("BOOKING_LOCATIONS", ["LOCATION_ID","BOOKING_NO","SEQUENCE","LOCATION_TYPE","FULL_ADDRESS","LATITUDE","LONGITUDE","PLACE_ID","MAP_CONFIRMED","REMARK","CREATED_TIME","UPDATED_TIME"]);
+  createSheetIfMissing_("PAYMENTS", ["PAYMENT_ID","BOOKING_NO","CUSTOMER_PRICE","SUPPLIER_COST","PAID_AMOUNT","OUTSTANDING","PAYMENT_METHOD","PAYMENT_STATUS","REMARK","CREATED_BY","CREATED_TIME","UPDATED_BY","UPDATED_TIME"]);
+  createSheetIfMissing_("DRIVERS", ["DRIVER_ID","DRIVER_NAME","PHONE","VEHICLE_TYPE","PLATE_NUMBER","REMARK","CREATED_TIME","UPDATED_TIME"]);
+  createSheetIfMissing_("VEHICLES", ["VEHICLE_ID","VEHICLE_TYPE","PLATE_NUMBER","SEAT_CAPACITY","LUGGAGE_CAPACITY","REMARK","CREATED_TIME","UPDATED_TIME"]);
+  createSheetIfMissing_("CALENDAR", ["CALENDAR_ID","BOOKING_NO","GOOGLE_EVENT_ID","EVENT_TITLE","EVENT_START","EVENT_END","CREATED_TIME","UPDATED_TIME"]);
+  createSheetIfMissing_("ACTIVITY_LOG", ["LOG_ID","BOOKING_NO","ACTION","USER","DATE_TIME","REMARK"]);
+  createSheetIfMissing_("USERS", ["USER_ID","NAME","EMAIL","ROLE","STATUS","CREATED_TIME","UPDATED_TIME"]);
+  createSheetIfMissing_("SETTINGS", ["KEY","VALUE","REMARK","UPDATED_TIME"]);
+  seedSettings_(); return "Database setup completed";
+}
+function seedSettings_() { if (readRows_("SETTINGS").some(r=>r.KEY==="BOOKING_RUNNING_NO")) return; appendRowObj_("SETTINGS", {KEY:"BOOKING_RUNNING_NO",VALUE:"0",REMARK:"Booking running number",UPDATED_TIME:now_()}, ["KEY","VALUE","REMARK","UPDATED_TIME"]); appendRowObj_("SETTINGS", {KEY:"COMPANY_NAME",VALUE:APP_CONFIG.COMPANY_NAME,REMARK:"Company name",UPDATED_TIME:now_()}, ["KEY","VALUE","REMARK","UPDATED_TIME"]); }
+
+
+================================================================================
+Driver.gs
+================================================================================
+function assignDriver(data){if(!data||!data.bookingNo)throw new Error("Booking No is required.");if(!data.driverName)throw new Error("Driver Name is required.");updateByKey_("BOOKINGS","BOOKING_NO",data.bookingNo,{STATUS:"Driver Assigned",ASSIGNED_DRIVER_ID:data.driverId||"",ASSIGNED_DRIVER_NAME:data.driverName||"",ASSIGNED_VEHICLE_PLATE:data.plateNumber||"",UPDATED_BY:Session.getActiveUser().getEmail()||"",UPDATED_TIME:now_()});addActivity(data.bookingNo,"Assign Driver","Driver: "+data.driverName+" / Plate: "+(data.plateNumber||""));return{success:true};}
+
+
+================================================================================
+GeoSearch.gs
+================================================================================
+function searchPlace(query){query=String(query||"").trim();if(query.length<3)return[];const url="https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=10&countrycodes=my,sg&q="+encodeURIComponent(query);const res=UrlFetchApp.fetch(url,{muteHttpExceptions:true,headers:{"User-Agent":"ESTravelTMS-V3.3"}});if(res.getResponseCode()!==200)return[];return JSON.parse(res.getContentText()).map(x=>({displayName:x.display_name||"",lat:x.lat||"",lon:x.lon||"",placeId:(x.osm_type||"")+"-"+(x.osm_id||""),type:x.type||"",className:x.class||""})).filter(x=>x.displayName&&x.lat&&x.lon);}
+
+
+================================================================================
+MasterData.gs
+================================================================================
+function setupMasterData() { createSheetIfMissing_("PARTY_SEARCH", ["PARTY_ID","PARTY_TYPE","COMPANY_NAME","PIC","PHONE","EMAIL","ADDRESS","CREDIT_TERM","SOURCE","IS_COMMON","CREATED_TIME","UPDATED_TIME"]); createSheetIfMissing_("NEW_PARTY_INTAKE", ["INTAKE_ID","PARTY_TYPE","COMPANY_NAME","PIC","PHONE","EMAIL","ADDRESS","REMARK","CREATED_TIME"]); createSheetIfMissing_("COMMON_PARTIES", ["PARTY_ID","PARTY_TYPE","COMPANY_NAME","SORT_ORDER","REMARK"]); createSheetIfMissing_("VEHICLE_TYPES", ["VEHICLE_TYPE","SEAT_CAPACITY","LUGGAGE_CAPACITY","REMARK"]); createSheetIfMissing_("NATIONALITIES", ["NATIONALITY","SORT_ORDER"]); createSheetIfMissing_("PAYMENT_METHODS", ["PAYMENT_METHOD","SORT_ORDER"]); seedVehicleTypes(); seedNationalities(); seedPaymentMethods(); return "Master Data setup completed"; }
+function getMasterLists() { return { vehicleTypes:getVehicleTypes(), nationalities:getNationalities(), paymentMethods:getPaymentMethods(), guideLanguages:APP_CONFIG.GUIDE_LANGUAGES }; }
+function getMasterDataSummary() { return { partySearch:readRows_("PARTY_SEARCH").length, commonParties:readRows_("COMMON_PARTIES").length, newPartyIntake:readRows_("NEW_PARTY_INTAKE").length, vehicleTypes:readRows_("VEHICLE_TYPES").length, nationalities:readRows_("NATIONALITIES").length, paymentMethods:readRows_("PAYMENT_METHODS").length }; }
+
+
+================================================================================
+Nationality.gs
+================================================================================
+function seedNationalities(){const s=sheet_("NATIONALITIES");if(s.getLastRow()>1)return;["Malaysia","Singapore","China","Indonesia","Thailand","India","Japan","Korea","Australia","United Kingdom","United States","Vietnam","Philippines","Taiwan","Hong Kong","Brunei","Cambodia","Myanmar","Laos","Others"].forEach((v,i)=>s.appendRow([v,i===19?99:i+1]));}
+function getNationalities(){return readRows_("NATIONALITIES").sort((a,b)=>Number(a.SORT_ORDER||999)-Number(b.SORT_ORDER||999)).map(r=>r.NATIONALITY).filter(Boolean);}
+
+
+================================================================================
+PartySearch.gs
+================================================================================
+function searchMasterData(type, keyword) { if(type==="agent")return searchParty("Agent",keyword); if(type==="supplier")return searchParty("Supplier",keyword); return []; }
+function searchParty(partyType, keyword) { keyword=String(keyword||"").toLowerCase().trim(); let rows=readRows_("PARTY_SEARCH").filter(row=>{ const typeOk=String(row.PARTY_TYPE||"").toLowerCase()===String(partyType||"").toLowerCase(); const text=[row.COMPANY_NAME,row.PIC,row.PHONE,row.EMAIL,row.ADDRESS,row.CREDIT_TERM].join(" ").toLowerCase(); return typeOk && (!keyword || text.indexOf(keyword)>=0); }); rows.sort((a,b)=>{ const ac=String(a.IS_COMMON||"").toLowerCase()==="yes"?0:1; const bc=String(b.IS_COMMON||"").toLowerCase()==="yes"?0:1; return ac-bc || String(a.COMPANY_NAME||"").localeCompare(String(b.COMPANY_NAME||"")); }); return rows.slice(0,20).map(row=>({partyId:row.PARTY_ID||"",id:row.PARTY_ID||"",partyType:row.PARTY_TYPE||"",companyName:row.COMPANY_NAME||"",pic:row.PIC||"",phone:row.PHONE||"",email:row.EMAIL||"",address:row.ADDRESS||"",creditTerm:row.CREDIT_TERM||"",source:row.SOURCE||"",isCommon:row.IS_COMMON||""})); }
+function addNewPartyIntake(data) { if(!data||!data.companyName)throw new Error("Company Name is required."); appendRowObj_("NEW_PARTY_INTAKE", {INTAKE_ID:uuid_(),PARTY_TYPE:data.partyType||"Agent",COMPANY_NAME:data.companyName||"",PIC:data.pic||"",PHONE:normalizePhone_(data.phone||""),EMAIL:data.email||"",ADDRESS:data.address||"",REMARK:data.remark||"",CREATED_TIME:now_()}, ["INTAKE_ID","PARTY_TYPE","COMPANY_NAME","PIC","PHONE","EMAIL","ADDRESS","REMARK","CREATED_TIME"]); return {success:true}; }
+
+
+================================================================================
+Payment.gs
+================================================================================
+function createInitialPayment_(bookingNo){appendRowObj_("PAYMENTS",{PAYMENT_ID:uuid_(),BOOKING_NO:bookingNo,CUSTOMER_PRICE:0,SUPPLIER_COST:0,PAID_AMOUNT:0,OUTSTANDING:0,PAYMENT_METHOD:"",PAYMENT_STATUS:"Unpaid",REMARK:"",CREATED_BY:Session.getActiveUser().getEmail()||"",CREATED_TIME:now_(),UPDATED_BY:Session.getActiveUser().getEmail()||"",UPDATED_TIME:now_()},["PAYMENT_ID","BOOKING_NO","CUSTOMER_PRICE","SUPPLIER_COST","PAID_AMOUNT","OUTSTANDING","PAYMENT_METHOD","PAYMENT_STATUS","REMARK","CREATED_BY","CREATED_TIME","UPDATED_BY","UPDATED_TIME"]);}
+function savePayment(data){if(!data||!data.bookingNo)throw new Error("Booking No is required.");const customerPrice=Number(data.customerPrice||0),supplierCost=Number(data.supplierCost||0),paidAmount=Number(data.paidAmount||0),outstanding=customerPrice-paidAmount;let status="Unpaid";if(customerPrice>0&&paidAmount>=customerPrice)status="Fully Paid";else if(paidAmount>0)status="Partially Paid";updateByKey_("PAYMENTS","BOOKING_NO",data.bookingNo,{CUSTOMER_PRICE:customerPrice,SUPPLIER_COST:supplierCost,PAID_AMOUNT:paidAmount,OUTSTANDING:outstanding,PAYMENT_METHOD:data.paymentMethod||"",PAYMENT_STATUS:status,REMARK:data.remark||"",UPDATED_BY:Session.getActiveUser().getEmail()||"",UPDATED_TIME:now_()});updateByKey_("BOOKINGS","BOOKING_NO",data.bookingNo,{PAYMENT_STATUS:status,UPDATED_BY:Session.getActiveUser().getEmail()||"",UPDATED_TIME:now_()});addActivity(data.bookingNo,"Payment Updated",status);return{success:true,paymentStatus:status,outstanding};}
+function getPayments(filter){filter=filter||{};let rows=readRows_("PAYMENTS");if(filter.keyword){const q=String(filter.keyword).toLowerCase();rows=rows.filter(r=>JSON.stringify(r).toLowerCase().indexOf(q)>=0);}return rows;}
+
+
+================================================================================
+PaymentMethod.gs
+================================================================================
+function seedPaymentMethods(){const s=sheet_("PAYMENT_METHODS");if(s.getLastRow()>1)return;[["Cash",1],["Bank Transfer",2],["Online Transfer",3],["Credit Card",4],["TNG",5],["Others",99]].forEach(r=>s.appendRow(r));}
+function getPaymentMethods(){return readRows_("PAYMENT_METHODS").sort((a,b)=>Number(a.SORT_ORDER||999)-Number(b.SORT_ORDER||999)).map(r=>r.PAYMENT_METHOD).filter(Boolean);}
+
+
+================================================================================
+README.md
+================================================================================
+# ESTravel-TMS V3.3 Complete
+
+Google Apps Script modular project.
+
+## Install
+1. Open your Google Sheet database.
+2. Click Extensions → Apps Script.
+3. Create / replace files with this package.
+4. Run `initializeSystem()`.
+5. Deploy → New version.
+
+This version does not need DATABASE_ID. It uses the bound Google Sheet.
+
+
+================================================================================
+Report.gs
+================================================================================
+function getDailyRunSheet(dateText){dateText=dateText||today_();return getBookings({}).filter(b=>String(b.departureDate).substring(0,10)===dateText);}
+
+
+================================================================================
+Utils.gs
+================================================================================
+function db_() { const ss = SpreadsheetApp.getActiveSpreadsheet(); if (!ss) throw new Error("Please open Apps Script from Google Sheet: Extensions → Apps Script"); return ss; }
+function sheet_(name) { const ss = db_(); let sheet = ss.getSheetByName(name); if (!sheet) sheet = ss.insertSheet(name); return sheet; }
+function setupSheet_(sheet, headers) { sheet.clear(); sheet.getRange(1,1,1,headers.length).setValues([headers]); sheet.setFrozenRows(1); sheet.getRange(1,1,1,headers.length).setFontWeight("bold").setBackground("#0d47a1").setFontColor("#ffffff"); sheet.autoResizeColumns(1, headers.length); }
+function createSheetIfMissing_(sheetName, headers) { const sheet = sheet_(sheetName); if (sheet.getLastRow() === 0) setupSheet_(sheet, headers); }
+function now_() { return Utilities.formatDate(new Date(), APP_CONFIG.TIMEZONE, "yyyy-MM-dd HH:mm:ss"); }
+function today_() { return Utilities.formatDate(new Date(), APP_CONFIG.TIMEZONE, "yyyy-MM-dd"); }
+function uuid_() { return Utilities.getUuid(); }
+function readRows_(sheetName) { const sheet = sheet_(sheetName); const values = sheet.getDataRange().getValues(); if (values.length < 2) return []; const headers = values[0].map(String); return values.slice(1).filter(r => r.join("") !== "").map(r => { const o = {}; headers.forEach((h,i)=>o[h]=r[i]); return o; }); }
+function appendRowObj_(sheetName, obj, headers) { const sheet = sheet_(sheetName); if (sheet.getLastRow() === 0) setupSheet_(sheet, headers); const h = sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0]; sheet.appendRow(h.map(k => obj[k] !== undefined ? obj[k] : "")); }
+function updateByKey_(sheetName, keyColumn, keyValue, obj) { const sheet = sheet_(sheetName); const values = sheet.getDataRange().getValues(); if (values.length < 2) throw new Error("No data in sheet: " + sheetName); const headers = values[0]; const keyIndex = headers.indexOf(keyColumn); if (keyIndex < 0) throw new Error("Column not found: " + keyColumn); for (let r=1;r<values.length;r++){ if(String(values[r][keyIndex])===String(keyValue)){ Object.keys(obj).forEach(k=>{ const c=headers.indexOf(k); if(c>=0) sheet.getRange(r+1,c+1).setValue(obj[k]); }); return true; }} throw new Error("Record not found: " + keyValue); }
+function deleteRowsByKey_(sheetName, keyColumn, keyValue) { const sheet = sheet_(sheetName); const values = sheet.getDataRange().getValues(); if (values.length < 2) return; const headers = values[0]; const keyIndex = headers.indexOf(keyColumn); if (keyIndex < 0) return; for(let r=values.length-1;r>=1;r--){ if(String(values[r][keyIndex])===String(keyValue)) sheet.deleteRow(r+1); } }
+function normalizePhone_(phone) { let p=String(phone||"").replace(/[^\d+]/g,""); if(p.startsWith("0060"))p="+60"+p.substring(4); else if(p.startsWith("0065"))p="+65"+p.substring(4); else if(p.startsWith("60"))p="+"+p; else if(p.startsWith("65"))p="+"+p; else if(p.startsWith("0"))p="+60"+p.substring(1); else if(/^\d{8}$/.test(p))p="+65"+p; return p; }
+function isValidPhone_(phone) { const p=normalizePhone_(phone); if(!p) return true; return /^(\+60\d{8,10}|\+65\d{8}|\+\d{8,15})$/.test(p); }
+function addActivity(bookingNo, action, remark) { appendRowObj_("ACTIVITY_LOG", {LOG_ID:uuid_(),BOOKING_NO:bookingNo||"",ACTION:action||"",USER:Session.getActiveUser().getEmail()||"",DATE_TIME:now_(),REMARK:remark||""}, ["LOG_ID","BOOKING_NO","ACTION","USER","DATE_TIME","REMARK"]); }
+
+
+================================================================================
+VehicleType.gs
+================================================================================
+function seedVehicleTypes(){const s=sheet_("VEHICLE_TYPES");if(s.getLastRow()>1)return;[["Sedan","3","2",""],["MPV","5","4",""],["Toyota Innova","5","4",""],["Toyota Alphard","5","4",""],["Hyundai Starex","10","8",""],["Toyota Hiace","10","10",""],["10 Seater Van","10","10",""],["18 Seater Van","18","18",""],["29 Seater Coach","29","25",""],["44 Seater Coach","44","35",""],["Bus","","",""]].forEach(r=>s.appendRow(r));}
+function getVehicleTypes(){return readRows_("VEHICLE_TYPES").map(r=>r.VEHICLE_TYPE).filter(Boolean);}
+
+
+================================================================================
+booking.html
+================================================================================
+<div class="card">
+  <h2>New Booking V3</h2>
+  <div class="grid">
+    <div><label>Booking Type</label><select id="bookingType" onchange="bookingTypeChanged()"><option>Point to Point Transfer</option><option>Return Transfer</option><option>Cross Border</option><option>Vehicle Charter</option></select></div>
+    <div><label>Status</label><input value="Pending" readonly></div>
+    <div><label>Booking Reference</label><input id="bookingReference"></div>
+    <div><label>Sales Person</label><input id="salesPerson"></div>
+  </div>
+</div>
+<div class="card">
+  <h3>Agent</h3>
+  <div class="grid">
+    <div><label>Agent Search</label><input id="agentName" oninput="searchPartyInput('agent',this)" placeholder="Type agent name"><input id="agentId" type="hidden"><div id="agentSuggestions" class="suggestions"></div></div>
+    <div><label>PIC</label><input id="agentPic" readonly></div><div><label>Phone</label><input id="agentPhone" readonly></div><div><label>Email</label><input id="agentEmail" readonly></div><div><label>Address</label><input id="agentAddress" readonly></div>
+  </div>
+</div>
+<div id="supplierSection" class="card hidden">
+  <h3>Supplier</h3>
+  <div class="grid">
+    <div><label>Supplier Search</label><input id="supplierName" oninput="searchPartyInput('supplier',this)" placeholder="Type supplier name"><input id="supplierId" type="hidden"><div id="supplierSuggestions" class="suggestions"></div></div>
+    <div><label>PIC</label><input id="supplierPic" readonly></div><div><label>Phone</label><input id="supplierPhone" readonly></div><div><label>Email</label><input id="supplierEmail" readonly></div><div><label>Address</label><input id="supplierAddress" readonly></div>
+  </div>
+</div>
+<div class="card"><h3>Booking Information</h3><textarea id="bookingInformation" placeholder="Paste full booking information"></textarea></div>
+<div class="card">
+  <h3>Trip Details</h3>
+  <div class="grid">
+    <div><label>Departure Date</label><input id="departureDate" type="date" onchange="calculateGuideDuration()"></div>
+    <div><label>Departure Time</label><input id="departureTime" type="time" onchange="calculateGuideDuration()"></div>
+  </div>
+  <div id="returnSection" class="grid hidden">
+    <div><label>Return Date</label><input id="returnDate" type="date" onchange="calculateGuideDuration()"></div>
+    <div><label>Return Time</label><input id="returnTime" type="time" onchange="calculateGuideDuration()"></div>
+  </div>
+  <div id="tourGuideSection" class="grid hidden">
+    <div><label>Need Tour Guide</label><select id="needGuide" onchange="tourGuideChanged()"><option>No</option><option>Yes</option></select></div>
+    <div id="guideDurationBox" class="hidden"><label>Guide Duration</label><input id="charterDuration" readonly></div>
+    <div id="guideLanguageBox" class="hidden"><label>Guide Language</label><select id="guideLanguage"><option>English</option><option>Mandarin</option><option>Malay</option><option>Cantonese</option></select></div>
+  </div>
+</div>
+<div class="card"><h3>Pickup Point</h3><div id="pickupList"></div><button class="primary" onclick="addPickup()">+ Pickup</button></div>
+<div class="card"><h3>Drop-off Point</h3><div id="dropoffList"></div><button class="primary" onclick="addDropoff()">+ Drop-off</button></div>
+<div class="card">
+  <h3>Passenger</h3>
+  <div class="grid"><div><label>No. of Pax</label><select id="noOfPax"></select></div><div><label>No. of Luggage</label><select id="noOfLuggage"></select></div></div>
+  <div id="passengerList"></div><button class="primary" onclick="addPassenger()">+ Add Passenger</button>
+</div>
+<div class="card"><h3>Vehicle</h3><div class="grid"><div><label>Vehicle Type</label><select id="vehicleType"></select></div><div><label>Vehicle Qty</label><select id="vehicleQty"></select></div></div></div>
+<div class="card"><h3>Special Request</h3><label><input type="checkbox" id="wheelchair"> Wheelchair</label><br><label><input type="checkbox" id="babyCarSeat"> Baby Car Seat</label><br><label><input type="checkbox" id="boosterSeat"> Booster Seat</label><br><label><input type="checkbox" id="mineralWater"> Mineral Water</label><br><label>Others Remark</label><textarea id="otherRemark"></textarea></div>
+<div class="card"><h3>Booking Detail / Remark</h3><textarea id="bookingDetail"></textarea></div>
+<button class="primary" onclick="reviewBooking()">Complete Booking</button>
+
+
+================================================================================
+bookinglist.html
+================================================================================
+<h2>Booking List</h2>
+<div class="card"><input id="bookingKeyword" placeholder="Search..." oninput="loadBookingList()"><table><thead><tr><th>Booking No</th><th>Status</th><th>Type</th><th>Agent</th><th>Date</th><th>Pax</th><th>Action</th></tr></thead><tbody id="bookingListBody"></tbody></table></div>
+
+
+================================================================================
+css.html
+================================================================================
+<style>
+*{box-sizing:border-box;font-family:Arial,sans-serif}
+body{margin:0;background:#f5f7fb;color:#222}
+.app{display:flex;min-height:100vh}
+.sidebar{width:250px;background:#0d47a1;color:white;padding:20px;position:fixed;height:100vh;overflow:auto}
+.sidebar h2{margin-top:0}
+.sidebar button{width:100%;padding:12px;margin:6px 0;border:0;border-radius:8px;background:#1565c0;color:white;text-align:left;cursor:pointer}
+.main{margin-left:250px;padding:22px;width:calc(100% - 250px)}
+.page,.card{background:white;border-radius:12px;padding:18px;margin-bottom:16px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.hidden{display:none!important}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+label{font-weight:700;font-size:13px}
+input,select,textarea{width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;margin:6px 0 12px}
+textarea{min-height:110px}
+button{border:0;border-radius:8px;padding:10px 14px;cursor:pointer}
+.primary{background:#0d47a1;color:white}.danger{background:#c62828;color:white}.success{background:#2e7d32;color:white}
+table{width:100%;border-collapse:collapse}th{background:#0d47a1;color:white}th,td{padding:10px;border-bottom:1px solid #eee;text-align:left}
+.suggestions{background:white;border:1px solid #ddd;border-radius:8px;max-height:220px;overflow:auto;position:relative;z-index:5}
+.suggestion-item{padding:10px;border-bottom:1px solid #eee;cursor:pointer}.suggestion-item:hover{background:#eef4ff}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:20}
+.modal-box{background:white;border-radius:12px;padding:18px;max-width:900px;width:95%;max-height:90vh;overflow:auto}
+.toast{position:fixed;right:20px;bottom:20px;background:#222;color:white;padding:12px 18px;border-radius:8px;display:none;z-index:30;white-space:pre-line}
+.map-box{height:360px;border-radius:10px;margin:10px 0}
+.confirmed{border:2px solid #2e7d32!important}
+@media(max-width:800px){.sidebar{position:relative;width:100%;height:auto}.main{margin-left:0;width:100%;padding:10px}.app{display:block}}
+</style>
+
+
+================================================================================
+dashboard.html
+================================================================================
+<h2>Dashboard</h2>
+<div id="dashboardContent">Loading...</div>
+
+
+================================================================================
+driver.html
+================================================================================
+<h2>Driver Assignment</h2>
+<div class="card"><div class="grid"><div><label>Booking No</label><input id="driverBookingNo"></div><div><label>Driver Name</label><input id="driverName"></div><div><label>Driver Phone</label><input id="driverPhone"></div><div><label>Plate Number</label><input id="plateNumber"></div></div><button class="primary" onclick="saveDriver()">Assign Driver</button></div>
+
+
+================================================================================
+index.html
+================================================================================
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <?!= include("css"); ?>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <h2>E.S. TRAVEL</h2>
+    <button onclick="showPage('dashboard')">Dashboard</button>
+    <button onclick="showPage('booking')">New Booking</button>
+    <button onclick="showPage('bookinglist')">Booking List</button>
+    <button onclick="showPage('driver')">Driver</button>
+    <button onclick="showPage('payment')">Payment</button>
+    <button onclick="showPage('master')">Master Data</button>
+    <button onclick="showPage('settings')">Settings</button>
+  </aside>
+  <main class="main">
+    <section id="dashboard" class="page"><?!= include("dashboard"); ?></section>
+    <section id="booking" class="page hidden"><?!= include("booking"); ?></section>
+    <section id="bookinglist" class="page hidden"><?!= include("bookinglist"); ?></section>
+    <section id="driver" class="page hidden"><?!= include("driver"); ?></section>
+    <section id="payment" class="page hidden"><?!= include("payment"); ?></section>
+    <section id="master" class="page hidden"><?!= include("master"); ?></section>
+    <section id="settings" class="page hidden"><?!= include("settings"); ?></section>
+  </main>
+</div>
+<div id="modal" class="modal hidden"><div class="modal-box"><div id="modalContent"></div></div></div>
+<div id="toast" class="toast"></div>
+<?!= include("js"); ?>
+</body>
+</html>
+
+
+================================================================================
+js.html
+================================================================================
+<script>
+let MASTER = {};
+let activeMapRow = null;
+let activeMap = null;
+let activeMarker = null;
+
+function showPage(id){document.querySelectorAll('.page').forEach(p=>p.classList.add('hidden'));document.getElementById(id)?.classList.remove('hidden');if(id==='dashboard')loadDashboard();if(id==='bookinglist')loadBookingList();}
+function getValue(id){return document.getElementById(id)?.value || "";}
+function setValue(id,v){const e=document.getElementById(id);if(e)e.value=v||"";}
+function toggleSection(id,show){document.getElementById(id)?.classList.toggle('hidden',!show);}
+function showToast(m){const t=document.getElementById('toast');t.innerText=m||"";t.style.display='block';setTimeout(()=>t.style.display='none',3500);}
+function openModal(html){document.getElementById('modalContent').innerHTML=html;document.getElementById('modal').classList.remove('hidden');}
+function closeModal(){document.getElementById('modal').classList.add('hidden');}
+
+function initApp(){
+  google.script.run.withSuccessHandler(m=>{
+    MASTER=m||{};
+    fillSelect('vehicleType', MASTER.vehicleTypes||[]);
+    fillSelect('paymentMethod', MASTER.paymentMethods||[]);
+  }).getMasterLists();
+  for(let i=1;i<=50;i++) addOpt('noOfPax',i);
+  for(let i=0;i<=30;i++) addOpt('noOfLuggage',i);
+  for(let i=1;i<=10;i++) addOpt('vehicleQty',i);
+  addPickup();addDropoff();addPassenger();bookingTypeChanged();showPage('dashboard');
+}
+function addOpt(id,v){const s=document.getElementById(id); if(s)s.add(new Option(v,v));}
+function fillSelect(id,arr){const s=document.getElementById(id); if(!s)return; s.innerHTML=''; arr.forEach(v=>s.add(new Option(v,v)));}
+
+function bookingTypeChanged(){
+  const type=getValue('bookingType');
+  toggleSection('supplierSection', type==='Cross Border');
+  toggleSection('returnSection', type==='Return Transfer'||type==='Vehicle Charter');
+  toggleSection('tourGuideSection', type==='Vehicle Charter');
+  if(type!=='Vehicle Charter'){setValue('needGuide','No');toggleSection('guideDurationBox',false);toggleSection('guideLanguageBox',false);setValue('charterDuration','');}
+  else tourGuideChanged();
+}
+function tourGuideChanged(){const show=getValue('bookingType')==='Vehicle Charter'&&getValue('needGuide')==='Yes';toggleSection('guideDurationBox',show);toggleSection('guideLanguageBox',show);calculateGuideDuration();}
+function calculateGuideDuration(){if(getValue('bookingType')!=='Vehicle Charter'||getValue('needGuide')!=='Yes'){setValue('charterDuration','');return;}const sd=getValue('departureDate'),st=getValue('departureTime'),ed=getValue('returnDate'),et=getValue('returnTime');if(!sd||!st||!ed||!et){setValue('charterDuration','');return;}const s=new Date(sd+'T'+st),e=new Date(ed+'T'+et);if(e<=s){setValue('charterDuration','Invalid');return;}const h=(e-s)/3600000,d=Math.ceil(h/24);setValue('charterDuration',d+' Day(s) / '+h.toFixed(1)+' Hour(s)');}
+
+function searchPartyInput(type,input){
+  const q=input.value.trim(), box=document.getElementById(type+'Suggestions');
+  if(q.length<2){box.innerHTML='';return;}
+  google.script.run.withSuccessHandler(list=>{
+    box.innerHTML='';
+    list.forEach(p=>{
+      const div=document.createElement('div');div.className='suggestion-item';div.innerText=p.companyName + (p.phone?' - '+p.phone:'');
+      div.onclick=()=>selectParty(type,p);
+      box.appendChild(div);
+    });
+  }).searchMasterData(type,q);
+}
+function selectParty(type,p){
+  setValue(type+'Id',p.partyId||'');setValue(type+'Name',p.companyName||'');setValue(type+'Pic',p.pic||'');setValue(type+'Phone',p.phone||'');setValue(type+'Email',p.email||'');setValue(type+'Address',p.address||'');
+  document.getElementById(type+'Suggestions').innerHTML='';
+}
+
+function addPickup(){addLocation('pickupList','Pickup');}
+function addDropoff(){addLocation('dropoffList','Drop-off');}
+function addLocation(containerId,type){
+ const c=document.getElementById(containerId),i=c.children.length+1;const d=document.createElement('div');d.className='card location-row';
+ d.innerHTML=`<label>${type} Point ${i}</label><input class="location-address" placeholder="Search address..." oninput="searchAddress(this)"><input class="location-full" type="hidden"><input class="location-lat" type="hidden"><input class="location-lon" type="hidden"><input class="location-placeid" type="hidden"><input class="location-confirmed" type="hidden"><div class="suggestions"></div><button class="primary" onclick="openMapConfirm(this)">Confirm Map</button> <button class="danger" onclick="removeRow(this)">Delete</button>`;
+ c.appendChild(d);
+}
+function removeRow(btn){btn.closest('.card')?.remove();}
+let ADDR_TIMER=null;
+function searchAddress(input){
+ clearTimeout(ADDR_TIMER);const q=input.value.trim(),row=input.closest('.location-row'),box=row.querySelector('.suggestions');
+ row.querySelector('.location-confirmed').value='';row.classList.remove('confirmed');
+ if(q.length<3){box.innerHTML='';return;}
+ ADDR_TIMER=setTimeout(()=>google.script.run.withSuccessHandler(results=>{
+  box.innerHTML='';
+  results.forEach(place=>{
+    const it=document.createElement('div');it.className='suggestion-item';it.innerText=place.displayName;
+    it.onclick=()=>{input.value=place.displayName;row.querySelector('.location-full').value=place.displayName;row.querySelector('.location-lat').value=place.lat;row.querySelector('.location-lon').value=place.lon;row.querySelector('.location-placeid').value=place.placeId||'';box.innerHTML='';};
+    box.appendChild(it);
+  });
+ }).searchPlace(q),400);
+}
+function openMapConfirm(btn){
+ const row=btn.closest('.location-row');activeMapRow=row;
+ const lat=Number(row.querySelector('.location-lat').value||2.1896), lon=Number(row.querySelector('.location-lon').value||102.2501);
+ openModal(`<h3>Confirm Location on Map</h3><p>Click exact location if needed, then Confirm.</p><div id="map" class="map-box"></div><button class="primary" onclick="confirmMapLocation()">Confirm This Location</button> <button onclick="closeModal()">Cancel</button>`);
+ setTimeout(()=>{activeMap=L.map('map').setView([lat,lon],15);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(activeMap);activeMarker=L.marker([lat,lon],{draggable:true}).addTo(activeMap);activeMap.on('click',e=>activeMarker.setLatLng(e.latlng));},100);
+}
+function confirmMapLocation(){
+ if(!activeMapRow||!activeMarker)return;const ll=activeMarker.getLatLng();
+ activeMapRow.querySelector('.location-lat').value=ll.lat.toFixed(6);activeMapRow.querySelector('.location-lon').value=ll.lng.toFixed(6);activeMapRow.querySelector('.location-confirmed').value='Yes';activeMapRow.classList.add('confirmed');closeModal();showToast('Map location confirmed');
+}
+
+function addPassenger(){
+ const c=document.getElementById('passengerList'),i=c.children.length+1;const d=document.createElement('div');d.className='card passenger-row';
+ const opts=(MASTER.nationalities||['Malaysia','Singapore','China','Indonesia','Thailand','India','Japan','Korea','Australia','United Kingdom','United States','Others']).map(x=>`<option>${x}</option>`).join('');
+ d.innerHTML=`<h4>Passenger ${i}</h4><div class="grid"><div><label>Name</label><input class="passenger-name"></div><div><label>Contact</label><input class="passenger-contact" onblur="formatPhoneInput(this)"></div><div><label>Nationality</label><select class="passenger-nationality">${opts}</select></div></div><button class="danger" onclick="removeRow(this)">Delete</button>`;
+ c.appendChild(d);
+}
+function formatPhoneInput(input){let p=input.value.replace(/[^\d+]/g,'');if(p.startsWith('0060'))p='+60'+p.slice(4);else if(p.startsWith('0065'))p='+65'+p.slice(4);else if(p.startsWith('60'))p='+'+p;else if(p.startsWith('65'))p='+'+p;else if(p.startsWith('0'))p='+60'+p.slice(1);else if(/^\d{8}$/.test(p))p='+65'+p;input.value=p;}
+
+function collectBookingForm(){
+ return {bookingType:getValue('bookingType'),agentId:getValue('agentId'),agentName:getValue('agentName'),supplierId:getValue('supplierId'),supplierName:getValue('supplierName'),bookingReference:getValue('bookingReference'),salesPerson:getValue('salesPerson'),departureDate:getValue('departureDate'),departureTime:getValue('departureTime'),returnDate:getValue('returnDate'),returnTime:getValue('returnTime'),noOfPax:getValue('noOfPax'),noOfLuggage:getValue('noOfLuggage'),vehicleType:getValue('vehicleType'),vehicleQty:getValue('vehicleQty'),needGuide:getValue('needGuide'),guideLanguage:getValue('guideLanguage'),guideDuration:getValue('charterDuration'),charterDuration:getValue('charterDuration'),bookingInformation:getValue('bookingInformation'),bookingDetail:getValue('bookingDetail'),pickups:collectLocations('pickupList'),dropoffs:collectLocations('dropoffList'),passengers:collectPassengers(),specialRequest:{wheelchair:document.getElementById('wheelchair')?.checked||false,babyCarSeat:document.getElementById('babyCarSeat')?.checked||false,boosterSeat:document.getElementById('boosterSeat')?.checked||false,mineralWater:document.getElementById('mineralWater')?.checked||false,others:getValue('otherRemark')}};
+}
+function collectLocations(id){return Array.from(document.getElementById(id).querySelectorAll('.location-row')).map(r=>({displayName:r.querySelector('.location-full').value,lat:r.querySelector('.location-lat').value,lon:r.querySelector('.location-lon').value,placeId:r.querySelector('.location-placeid').value,mapConfirmed:r.querySelector('.location-confirmed').value==='Yes'})).filter(x=>x.displayName);}
+function collectPassengers(){return Array.from(document.querySelectorAll('.passenger-row')).map(r=>({name:r.querySelector('.passenger-name').value,contact:r.querySelector('.passenger-contact').value,nationality:r.querySelector('.passenger-nationality').value})).filter(p=>p.name||p.contact||p.nationality);}
+function reviewBooking(){const b=collectBookingForm();window.PENDING_BOOKING=b;openModal(`<h2>Review Booking</h2><p><b>${b.bookingType}</b></p><p>Agent: ${b.agentName}</p><p>Supplier: ${b.supplierName||'-'}</p><p>Departure: ${b.departureDate} ${b.departureTime}</p><p>Return: ${b.returnDate||'-'} ${b.returnTime||''}</p><p>Pax: ${b.noOfPax}</p><hr><button class="primary" onclick="confirmBooking()">Confirm Booking</button> <button onclick="closeModal()">Back</button>`);}
+function confirmBooking(){google.script.run.withSuccessHandler(res=>{closeModal();showToast('Booking Created: '+res.bookingNo);showPage('bookinglist');loadBookingList();}).withFailureHandler(e=>showToast(e.message)).createBooking(window.PENDING_BOOKING);}
+
+function loadDashboard(){google.script.run.withSuccessHandler(d=>{document.getElementById('dashboardContent').innerHTML=`<div class="grid"><div class="card"><h3>${d.totalBookings||0}</h3><p>Total</p></div><div class="card"><h3>${d.todayBookings||0}</h3><p>Today</p></div><div class="card"><h3>${d.pending||0}</h3><p>Pending</p></div><div class="card"><h3>${d.driverAssigned||0}</h3><p>Driver Assigned</p></div><div class="card"><h3>${d.outstanding||0}</h3><p>Outstanding</p></div></div>`;}).getDashboardData();}
+function loadBookingList(){google.script.run.withSuccessHandler(list=>{const b=document.getElementById('bookingListBody');b.innerHTML='';list.forEach(x=>b.insertAdjacentHTML('beforeend',`<tr><td>${x.bookingNo}</td><td>${x.status}</td><td>${x.bookingType}</td><td>${x.agentName||''}</td><td>${x.departureDate||''}</td><td>${x.noOfPax||''}</td><td><button onclick="openDriverPage('${x.bookingNo}')">Driver</button><button onclick="openPaymentPage('${x.bookingNo}')">Payment</button></td></tr>`));}).getBookings({keyword:getValue('bookingKeyword')});}
+function openDriverPage(no){showPage('driver');setValue('driverBookingNo',no);}
+function openPaymentPage(no){showPage('payment');setValue('paymentBookingNo',no);}
+function saveDriver(){google.script.run.withSuccessHandler(()=>showToast('Driver assigned')).withFailureHandler(e=>showToast(e.message)).assignDriver({bookingNo:getValue('driverBookingNo'),driverName:getValue('driverName'),driverPhone:getValue('driverPhone'),plateNumber:getValue('plateNumber')});}
+function savePaymentForm(){google.script.run.withSuccessHandler(r=>showToast('Payment saved: '+r.paymentStatus)).withFailureHandler(e=>showToast(e.message)).savePayment({bookingNo:getValue('paymentBookingNo'),customerPrice:getValue('customerPrice'),paidAmount:getValue('paidAmount'),paymentMethod:getValue('paymentMethod'),remark:getValue('paymentRemark')});}
+function loadMasterCounts(){document.getElementById('masterCounts').innerHTML='Master Data ready.';}
+document.addEventListener('DOMContentLoaded',initApp);
+</script>
+
+
+================================================================================
+master.html
+================================================================================
+<h2>Master Data</h2>
+<div class="card"><p>Master Data uses PARTY_SEARCH, NEW_PARTY_INTAKE, COMMON_PARTIES, VEHICLE_TYPES, NATIONALITIES, PAYMENT_METHODS.</p><button class="primary" onclick="loadMasterCounts()">Refresh Counts</button><div id="masterCounts"></div></div>
+
+
+================================================================================
+payment.html
+================================================================================
+<h2>Payment</h2>
+<div class="card"><div class="grid"><div><label>Booking No</label><input id="paymentBookingNo"></div><div><label>Customer Price</label><input id="customerPrice" type="number"></div><div><label>Paid Amount</label><input id="paidAmount" type="number"></div><div><label>Payment Method</label><select id="paymentMethod"></select></div></div><label>Remark</label><textarea id="paymentRemark"></textarea><button class="primary" onclick="savePaymentForm()">Save Payment</button></div>
+
+
+================================================================================
+settings.html
+================================================================================
+<h2>Settings</h2>
+<div class="card"><p>Run setupDatabase() and setupMasterData() in Apps Script before deploying.</p></div>

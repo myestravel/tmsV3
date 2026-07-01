@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <?!= include("css"); ?>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <h2>E.S. TRAVEL</h2>
+    <button onclick="showPage('dashboard')">Dashboard</button>
+    <button onclick="showPage('booking')">New Booking</button>
+    <button onclick="showPage('bookinglist')">Booking List</button>
+    <button onclick="showPage('driver')">Driver</button>
+    <button onclick="showPage('payment')">Payment</button>
+    <button onclick="showPage('master')">Master Data</button>
+    <button onclick="showPage('settings')">Settings</button>
+  </aside>
+  <main class="main">
+    <section id="dashboard" class="page"><?!= include("dashboard"); ?></section>
+    <section id="booking" class="page hidden"><?!= include("booking"); ?></section>
+    <section id="bookinglist" class="page hidden"><?!= include("bookinglist"); ?></section>
+    <section id="driver" class="page hidden"><?!= include("driver"); ?></section>
+    <section id="payment" class="page hidden"><?!= include("payment"); ?></section>
+    <section id="master" class="page hidden"><?!= include("master"); ?></section>
+    <section id="settings" class="page hidden"><?!= include("settings"); ?></section>
+  </main>
+</div>
+<div id="modal" class="modal hidden"><div class="modal-box"><div id="modalContent"></div></div></div>
+<div id="toast" class="toast"></div>
+<?!= include("js"); ?>
+</body>
+</html>
